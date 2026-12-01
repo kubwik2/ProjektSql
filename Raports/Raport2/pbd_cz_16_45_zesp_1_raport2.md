@@ -12,6 +12,76 @@ link do repozytorium git: [github.com/kubwik2/ProjektSql](https://github.com/kub
 
 # 1. Wymagania i funkcje systemu
 
+Baza danych zostanie zrealizowana w **MS SQL Server**
+
+---
+
+## 1. Użytkownicy systemu (Aktorzy)
+
+- **Klient (osoba prywatna lub firma):** składa zamówienia online, wybiera termin dostawy, opłaca zamówienie i sprawdza historię swoich zakupów.
+- **Sprzedawca:** obsługuje zamówienia, przyznaje rabaty, wybiera kurierów i zmienia statusy wysyłki.
+- **Planista produkcji:** ustala, z jakich części i w jakim czasie powstaje dany mebel, planuje produkcję oraz zatwierdza gotowe wyroby na magazyn.
+- **Zarząd:** przegląda raporty sprzedaży, kosztów produkcji i stanów magazynowych.
+- **Administrator bazy (DBA):** dba o działanie bazy, jej bezpieczeństwo, szybkość oraz uprawnienia użytkowników.
+
+---
+
+## 2. Główne wymagania funkcjonalne
+
+| Co robi system?                   | Jak to działa w bazie?                                                                                                                                                                                               |
+| :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Katalog mebli**                 | Przechowuje produkty podzielone na kategorie (`Products`, `Categories`).                                                                                                                                             |
+| **Skład produktów**               | Określa, ile części (metal, tworzywo, śruby) i roboczogodzin potrzeba na 1 sztukę mebla (`NeededParts`, `Parts`).                                                                                                    |
+| **Koszt i czas produkcji**        | Liczy koszt wyprodukowania mebla na podstawie cen części i stawki godzinowej. Szacuje czas produkcji w dniach, biorąc pod uwagę dzienne limity części i roboczogodzin (`PartsDaily`).                                |
+| **Baza klientów**                 | Zapisuje klientów indywidualnych oraz firmy (`Customers`), wymagając podania 10-cyfrowego NIP-u tylko od firm.                                                                                                       |
+| **Zamówienia z magazynu**         | Rejestruje zamówienie (`Orders`, `OrderDetails`) z rabatem i przewoźnikiem, a następnie zmniejsza stan na magazynie (`UnitsInStock`).                                                                                |
+| **Zamówienia na brakujący towar** | Jeśli brakuje mebli na magazynie, system sprawdza, czy zdąży je wyprodukować przed datą wymaganą przez klienta (`RequiredDate`). Jeśli tak – automatycznie dodaje zlecenie do planu produkcji (`PlannedProduction`). |
+| **Produkcja na magazyn**          | Planista może zlecić produkcję mebli na zapas, bez powiązania z konkretnym zamówieniem (`OrderID IS NULL`).                                                                                                          |
+| **Zakończenie produkcji**         | Gdy produkcja się kończy, system automatycznie dodaje gotowe meble do stanu magazynowego i zapisuje historyczny koszt tej partii (`ProductionCost`).                                                                 |
+| **Płatności**                     | Rejestruje wpłaty za zamówienia wraz z datą i metodą płatności (`Payments`).                                                                                                                                         |
+| **Raporty dla zarządu**           | Udostępnia widoki z podsumowaniem kosztów produkcji (tydzień, miesiąc, kwartał, rok), sprzedaży grup produktów, stanów magazynowych i historii zamówień klientów.                                                    |
+
+---
+
+## 3. Wymagania techniczne
+
+- **Poprawność danych:** Baza sama pilnuje zasad (klucze, unikalne maile i NIP-y, brak ujemnych stanów magazynowych, logiczna kolejność dat).
+- **Ochrona historii:** Zmiana cen w cenniku nie zmienia kwot na starych zamówieniach ani kosztów już wyprodukowanych partii.
+- **Szybkość i bezpieczeństwo:** Indeksy przyspieszają raporty, a role użytkowników ograniczają dostęp tylko do potrzebnych danych.
+
+---
+
+## 4. Historyjki użytkownika (User Stories)
+
+- **US-01:** Jako **klient** chcę zamówić meble i podać termin dostawy, nawet jeśli nie ma ich teraz na magazynie (o ile firma zdąży je wyprodukować na czas).
+- **US-02:** Jako **sprzedawca** chcę przyznać klientowi rabat na zamówienie, aby zachęcić go do zakupu.
+- **US-03:** Jako **planista** chcę znać zapotrzebowanie na części i czas pracy dla każdego mebla, aby łatwo wyliczyć koszt i termin realizacji partii.
+- **US-04:** Jako **planista** chcę oznaczyć produkcję jako zakończoną, aby gotowe meble automatycznie pojawiły się na stanie magazynowym.
+- **US-05:** Jako **członek zarządu** chcę widzieć raporty sprzedaży, kosztów produkcji i stanów magazynowych w różnych okresach, aby oceniać wyniki firmy.
+
+---
+
+## 5. Główne przypadki użycia (Use Cases)
+
+### UC-01: Złożenie zamówienia (z produkcją na życzenie)
+
+1. Klient lub sprzedawca wybiera produkty, ich liczbę, kuriera, ewentualny rabat i oczekiwaną datę dostawy (`RequiredDate`).
+2. System sprawdza stan magazynowy (`UnitsInStock`). Dostępne sztuki rezerwuje od razu.
+3. Dla brakujących sztuk system liczy czas produkcji na podstawie potrzebnych części i dostępnych roboczogodzin dziennie (`PartsDaily`).
+4. **Jeśli termin jest realny:** system zapisuje zamówienie i dodaje brakujące meble do planu produkcji (`PlannedProduction`).
+5. **Jeśli firma nie zdąży:** system odrzuca zamówienie i informuje o najwcześniejszym możliwym terminie.
+
+### UC-02: Zakończenie produkcji partii mebli
+
+1. Planista zmienia status zlecenia w `PlannedProduction` na `Zakończone`.
+2. System automatycznie powiększa stan magazynowy produktu (`UnitsInStock`) o wyprodukowaną liczbę sztuk.
+3. Jeśli produkcja była pod konkretne zamówienie, zamówienie zmienia status na gotowe do wysyłki.
+
+### UC-03: Przeglądanie raportów przez zarząd
+
+1. Użytkownik z rolą zarządu otwiera gotowe widoki raportowe.
+2. System wyświetla podsumowanie przychodów (z uwzględnieniem rabatów), kosztów produkcji oraz stanów magazynowych w ujęciu tygodniowym, miesięcznym, kwartalnym lub rocznym.
+
 # 2. Baza danych
 
 ## Schemat bazy danych
