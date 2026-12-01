@@ -16,7 +16,7 @@ link do repozytorium git: [github.com/kubwik2/ProjektSql](https://github.com/kub
 
 ## Schemat bazy danych
 
-![Schemat bazy danych](bazy_projekt-2026-12-01_17-33.png)
+![Schemat bazy danych](bazy_projekt-2026-12-01_18-15.png)
 
 ## Opis poszczególnych tabel
 
@@ -202,7 +202,7 @@ CREATE TABLE Orders (
     OrderID int NOT NULL,
     CustomerID int NOT NULL,
     ShipperID int NOT NULL,
-    Discount decimal(2,2) NOT NULL,
+    Discount decimal(3,2) NOT NULL,
     OrderDate date NOT NULL,
     RequiredDate date NOT NULL,
     ShippedDate date NULL,
@@ -220,7 +220,7 @@ CREATE TABLE Orders (
 | `OrderID`      | `int`          | `PRIMARY KEY`, `NOT NULL` | Unikalny identyfikator zamówienia                                        |
 | `CustomerID`   | `int`          | `FOREIGN KEY`, `NOT NULL` | Identyfikator klienta zamawiającego `Customers`                          |
 | `ShipperID`    | `int`          | `FOREIGN KEY`, `NOT NULL` | Identyfikator wybranego przewoźnika `Shippers`                           |
-| `Discount`     | `decimal(2,2)` | `NOT NULL`                | Wartość rabatu                                                           |
+| `Discount`     | `decimal(3,2)` | `NOT NULL`                | Wartość rabatu w przedziale [0, 1)                                       |
 | `OrderDate`    | `date`         | `NOT NULL`                | Data złożenia zamówienia                                                 |
 | `RequiredDate` | `date`         | `NOT NULL`                | Termin realizacji oczekiwany przez klienta                               |
 | `ShippedDate`  | `date`         | `NULL`                    | Rzeczywista data wysyłki zamówienia do klienta                           |
