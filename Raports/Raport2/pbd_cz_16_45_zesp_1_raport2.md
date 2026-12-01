@@ -22,13 +22,13 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 - **Sprzedawca:** obsługuje zamówienia, przyznaje rabaty, wybiera kurierów i zmienia statusy wysyłki.
 - **Planista produkcji:** ustala, z jakich części i w jakim czasie powstaje dany mebel, planuje produkcję oraz zatwierdza gotowe wyroby na magazyn.
 - **Zarząd:** przegląda raporty sprzedaży, kosztów produkcji i stanów magazynowych.
-- **Administrator bazy (DBA):** dba o działanie bazy, jej bezpieczeństwo, szybkość oraz uprawnienia użytkowników.
+- **Administrator bazy:** dba o działanie bazy, jej bezpieczeństwo, szybkość oraz uprawnienia użytkowników.
 
 ---
 
 ## 2. Główne wymagania funkcjonalne
 
-| Co robi system?                   | Jak to działa w bazie?                                                                                                                                                                                               |
+| Funkcja w bazie danych            | Opis działania                                                                                                                                                                                                       |
 | :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Katalog mebli**                 | Przechowuje produkty podzielone na kategorie (`Products`, `Categories`).                                                                                                                                             |
 | **Skład produktów**               | Określa, ile części (metal, tworzywo, śruby) i roboczogodzin potrzeba na 1 sztukę mebla (`NeededParts`, `Parts`).                                                                                                    |
@@ -39,7 +39,7 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 | **Produkcja na magazyn**          | Planista może zlecić produkcję mebli na zapas, bez powiązania z konkretnym zamówieniem (`OrderID IS NULL`).                                                                                                          |
 | **Zakończenie produkcji**         | Gdy produkcja się kończy, system automatycznie dodaje gotowe meble do stanu magazynowego i zapisuje historyczny koszt tej partii (`ProductionCost`).                                                                 |
 | **Płatności**                     | Rejestruje wpłaty za zamówienia wraz z datą i metodą płatności (`Payments`).                                                                                                                                         |
-| **Raporty dla zarządu**           | Udostępnia widoki z podsumowaniem kosztów produkcji (tydzień, miesiąc, kwartał, rok), sprzedaży grup produktów, stanów magazynowych i historii zamówień klientów.                                                    |
+| **Raporty dla zarządu**           | Umożliwa wgląd do podsumowania kosztów produkcji (tydzień, miesiąc, kwartał, rok), sprzedaży grup produktów, stanów magazynowych i historii zamówień klientów.                                                       |
 
 ---
 
@@ -47,7 +47,7 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 
 - **Poprawność danych:** Baza sama pilnuje zasad (klucze, unikalne maile i NIP-y, brak ujemnych stanów magazynowych, logiczna kolejność dat).
 - **Ochrona historii:** Zmiana cen w cenniku nie zmienia kwot na starych zamówieniach ani kosztów już wyprodukowanych partii.
-- **Szybkość i bezpieczeństwo:** Indeksy przyspieszają raporty, a role użytkowników ograniczają dostęp tylko do potrzebnych danych.
+- **Bezpieczeństwo:** Role użytkowników ograniczają dostęp tylko do potrzebnych danych.
 
 ---
 
@@ -63,23 +63,45 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 
 ## 5. Główne przypadki użycia (Use Cases)
 
-### UC-01: Złożenie zamówienia (z produkcją na życzenie)
+### UC-01: Złożenie zamówienia (z rezerwacją magazynu i planowaniem produkcji)
 
-1. Klient lub sprzedawca wybiera produkty, ich liczbę, kuriera, ewentualny rabat i oczekiwaną datę dostawy (`RequiredDate`).
-2. System sprawdza stan magazynowy (`UnitsInStock`). Dostępne sztuki rezerwuje od razu.
-3. Dla brakujących sztuk system liczy czas produkcji na podstawie potrzebnych części i dostępnych roboczogodzin dziennie (`PartsDaily`).
-4. **Jeśli termin jest realny:** system zapisuje zamówienie i dodaje brakujące meble do planu produkcji (`PlannedProduction`).
-5. **Jeśli firma nie zdąży:** system odrzuca zamówienie i informuje o najwcześniejszym możliwym terminie.
+1. Klient lub sprzedawca wybiera produkty, ich liczbę, kuriera, ewentualny rabat (`Discount`) i oczekiwaną datę dostawy (`RequiredDate`).
+2. System sprawdza stan magazynowy (`UnitsInStock`). Dostępne sztuki rezerwuje od razu (pomniejsza `UnitsInStock` i powiększa `UnitsOnOrder`).
+3. Dla brakujących sztuk system liczy czas produkcji na podstawie potrzebnych części i dostępnych roboczogodzin dziennie (`NeededParts`, `PartsDaily`).
+4. System sprawdza, czy w tabeli `PlannedProduction` znajduje się zaplanowana produkcja na dany `ProductID`, która nie ma przypisanego żadnego zamówienia (`OrderID IS NULL`). Zależnie od brakującej liczby sztuk:
+   - **liczba brakujących sztuk równa `Quantity`:** system przypisuje zamówienie (`OrderID`) do istniejącej partii i przesuwa ją przed produkcje niezwiązane z zamówieniami;
+   - **liczba brakujących sztuk mniejsza od `Quantity`:** system dzieli zaplanowaną produkcję na dwie oddzielne – jedną przypisaną do zamówienia (przesuniętą przed produkcje na magazyn), a drugą pozostawia ze zmniejszonym `Quantity` i `OrderID IS NULL`;
+   - **liczba brakujących sztuk większa od `Quantity` (lub brak wolnej partii):** system planuje nową produkcję z przypisanym `OrderID` i umieszcza ją przed produkcjami niezwiązanymi z zamówieniami.
+5. System sprawdza, czy termin zakończenia ostatniej wymaganej partii jest wcześniejszy niż `RequiredDate`:
+   - **Jeśli termin jest realny:** system zapisuje zamówienie ze statusem `Do opłacenia` oraz dodaje/aktualizuje wpisy w `PlannedProduction` ze statusem `Zaplanowane`.
+   - **Jeśli firma nie zdąży:** system odrzuca zamówienie i informuje o najwcześniejszym możliwym terminie realizacji.
 
-### UC-02: Zakończenie produkcji partii mebli
+### UC-02: Opłacenie zamówienia
+
+1. Klient dokonuje płatności za złożone zamówienie.
+2. System rejestruje wpłatę w tabeli `Payments` (zapisując `Amount`, `PaymentMethod` oraz `PaymentDate`).
+3. System sprawdza, czy wpłacona kwota pokrywa wartość zamówienia po uwzględnieniu rabatu (`Discount`). Po potwierdzeniu wpłaty zmienia `OrderStatus` na `Opłacone`.
+4. **Ścieżka alternatywna (brak płatności):** jeśli zamówienie nie zostanie opłacone w terminie, zostaje anulowane, zarezerwowane sztuki wracają na `UnitsInStock`, a w powiązanych rekordach `PlannedProduction` pole `OrderID` zmienia się na `NULL` (partia przechodzi na produkcję magazynową).
+
+### UC-03: Rozpoczęcie produkcji partii mebli
+
+1. Planista wybiera zlecenie ze statusem `Zaplanowane` w tabeli `PlannedProduction` i zmienia jego status na `W realizacji`.
+2. System sprawdza, czy produkcja jest powiązana z zamówieniem (`OrderID IS NOT NULL`):
+   - jeśli `OrderID IS NULL` (produkcja na magazyn) – zlecenie startuje bez dodatkowych warunków;
+   - jeśli `OrderID IS NOT NULL` – system weryfikuje, czy zamówienie ma status `Opłacone` lub czy klient jest firmą (`CustomerType = 'Firma'`).
+3. Jeśli warunek jest spełniony, status produkcji zmienia się na `W realizacji` (a status powiązanego zamówienia na `W produkcji`). W przeciwnym razie system blokuje rozpoczęcie produkcji i wyświetla komunikat o braku płatności.
+
+### UC-04: Zakończenie produkcji partii mebli
 
 1. Planista zmienia status zlecenia w `PlannedProduction` na `Zakończone`.
-2. System automatycznie powiększa stan magazynowy produktu (`UnitsInStock`) o wyprodukowaną liczbę sztuk.
-3. Jeśli produkcja była pod konkretne zamówienie, zamówienie zmienia status na gotowe do wysyłki.
+2. System utrwala historyczny koszt partii (`ProductionCost`) oraz aktualizuje stany magazynowe produktu w zależności od przeznaczenia zlecenia:
+   - **Jeśli `OrderID IS NULL` (produkcja na zapas):** system powiększa wolny stan magazynowy (`UnitsInStock`) o wyprodukowaną liczbę sztuk (`Quantity`).
+   - **Jeśli `OrderID IS NOT NULL` (produkcja pod zamówienie):** system nie zmienia `UnitsInStock`, lecz powiększa liczbę sztuk zarezerwowanych pod aktywne zamówienia (`UnitsOnOrder`) o wartość `Quantity`.
+3. Dla zleceń powiązanych z zamówieniem (`OrderID IS NOT NULL`) system dodatkowo sprawdza, czy wszystkie zaplanowane partie dla tego zamówienia są ukończone – jeśli tak, zmienia status zamówienia na `Gotowe do wysyłki`.
 
-### UC-03: Przeglądanie raportów przez zarząd
+### UC-05: Przeglądanie raportów przez zarząd
 
-1. Użytkownik z rolą zarządu otwiera gotowe widoki raportowe.
+1. Użytkownik z rolą zarządu otwiera wybrany widok raportowy.
 2. System wyświetla podsumowanie przychodów (z uwzględnieniem rabatów), kosztów produkcji oraz stanów magazynowych w ujęciu tygodniowym, miesięcznym, kwartalnym lub rocznym.
 
 # 2. Baza danych
