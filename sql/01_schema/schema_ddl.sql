@@ -1,6 +1,6 @@
 -- Projekt: Podstawy Baz Danych 2026/2027 - Zespół 1
 -- Autorzy: Wiktor Jabrzyk, Jakub Kałużny, Karol Jabłoński
-
+use u_kjablons
 -- tables
 -- Table: Categories
 CREATE TABLE Categories (

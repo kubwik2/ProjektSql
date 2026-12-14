@@ -3,7 +3,7 @@
 -- Generator: deterministyczny skrypt Python (random.seed(42))
 -- Silnik docelowy: MS SQL Server
 -- =============================================================================
-
+use u_kjablons
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO
