@@ -1,5 +1,5 @@
 -- =============================================================================
--- Plik: bazy_projekt_dane.sql (dane historyczne i bieżące na dzień 2026-12-14)
+-- Plik:seed_data.sql (dane historyczne i bieżące na dzień 2026-12-14)
 -- Generator: deterministyczny skrypt Python (random.seed(42))
 -- Silnik docelowy: MS SQL Server
 -- =============================================================================
