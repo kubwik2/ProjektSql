@@ -1,0 +1,18 @@
+-- Autor JK
+use u_kjablons
+SET NOCOUNT ON;
+GO
+
+DROP TABLE IF EXISTS ProductionAllocation;
+DROP TABLE IF EXISTS PlannedProduction;
+DROP TABLE IF EXISTS Payments;
+DROP TABLE IF EXISTS OrderDetails;
+DROP TABLE IF EXISTS Orders;
+DROP TABLE IF EXISTS Customers;
+DROP TABLE IF EXISTS Shippers;
+DROP TABLE IF EXISTS FactoryCapacity;
+DROP TABLE IF EXISTS NeededParts;
+DROP TABLE IF EXISTS Products;
+DROP TABLE IF EXISTS Parts;
+DROP TABLE IF EXISTS Categories;
+GO
