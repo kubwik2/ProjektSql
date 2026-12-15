@@ -68,10 +68,10 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 
 1. Klient lub sprzedawca wybiera aktywne produkty (`Discontinued = 0`), ich liczbę, kuriera, ewentualny rabat (`Discount`) i oczekiwaną datę dostawy (`RequiredDate`).
 2. System sprawdza wolny stan magazynowy produktu (wyprodukowane zlecenia na magazyn `OrderID IS NULL`, `Status = 'Wyprodukowane'` pomniejszone o część nieanulowanych zamówień z `OrderDetails`, która nie ma przypisanej produkcji o statusie `Zaplanowane`, `W realizacji` lub `Wyprodukowane`). Dostępne sztuki pokrywają część lub całość zamówienia od razu.
-3. Dla brakujących sztuk system liczy czas produkcji na podstawie potrzebnych roboczogodzin (`Products.WorkHoursNeeded`) oraz dostępnych dziennych mocy przerobowych fabryki (`FactoryCapacity.DailyWorkHours`, `PlannedProduction`).
+3. Dla brakujących sztuk system liczy czas produkcji na podstawie potrzebnych roboczogodzin (`WorkHoursNeeded`) oraz dostępnych dziennych mocy przerobowych fabryki (`DailyWorkHours`, `PlannedProduction`).
 4. System weryfikuje i symuluje harmonogram przed `RequiredDate` (bez wcześniejszego zapisu zleceń z niepustym `OrderID`), sprawdzając, czy w `ProductionAllocation` znajduje się zaplanowana produkcja na magazyn (`OrderID IS NULL`, `Status = 'Zaplanowane'`) do przejęcia lub podziału, bądź czy dostępne moce pozwalają zaplanować nowe lub powiększyć istniejące dzienne partie w `PlannedProduction` dla `(ProductID, ProductionDate)` z właściwym `CapacityID` (w razie potrzeby rozkładając produkcję na wiele dni).
 5. System sprawdza, czy termin zakończenia ostatniej wymaganej partii mieści się przed `RequiredDate`:
-   - **Jeśli termin jest realny:** w jednej transakcji system **najpierw** zapisuje zamówienie w `Orders` (ze statusem `Nowe` lub `Do opłacenia`) i pozycje w `OrderDetails`, a **następnie** tworzy lub aktualizuje partie w `PlannedProduction` (z wyliczonym `ProductionCost`) oraz dodaje/przypisuje powiązane zlecenia w `ProductionAllocation` ze statusem `Zaplanowane` (spełniając warunek klucza obcego `OrderDetails_ProductionAllocation`).
+   - **Jeśli termin jest realny:** w jednej transakcji system **najpierw** zapisuje zamówienie w `Orders` (ze statusem `Nowe` lub `Do opłacenia`) i pozycje w `OrderDetails`, a **następnie** tworzy lub aktualizuje partie w `PlannedProduction` (z wyliczonym `ProductionCost`) oraz dodaje/przypisuje powiązane zlecenia w `ProductionAllocation` ze statusem `Zaplanowane`.
    - **Jeśli firma nie zdąży:** system odrzuca zamówienie i informuje o najwcześniejszym możliwym terminie realizacji.
 
 ### UC-02: Opłacenie zamówienia
@@ -106,8 +106,8 @@ Baza danych zostanie zrealizowana w **MS SQL Server**
 ### UC-06: Automatyczne planowanie produkcji (uzupełnianie magazynu i zastępowanie awarii)
 
 1. Planista uruchamia funkcję bazy do automatycznego planowania produkcji (dla wybranego produktu lub wszystkich aktywnych produktów z `Discontinued = 0`), podając horyzont czasowy.
-2. System wylicza braki względem docelowego poziomu zapasów (`TargetStockLevel`) na podstawie wolnego stanu magazynowego i już zaplanowanej lub trwającej produkcji na magazyn (`OrderID IS NULL`), a także wykrywa nieuzupełnione braki wynikające ze zleceń o statusie `Awaria`.
-3. Dla brakujących sztuk system wyznacza wymagane roboczogodziny (`Products.WorkHoursNeeded`) i analizuje wolne dzienne moce fabryki (`FactoryCapacity.DailyWorkHours` pomniejszone o obciążenie w `PlannedProduction`).
+2. System wylicza braki względem docelowego poziomu zapasów (`TargetStockLevel`), uwzględniając wyłącznie sztuki niepowiązane z zamówieniami (wolny stan magazynowy oraz już zaplanowaną lub trwającą produkcję na magazyn z `OrderID IS NULL`). Niezależnie wykrywa też nieuzupełnione braki wynikające ze zleceń o statusie `Awaria`.
+3. Dla brakujących sztuk system wyznacza wymagane roboczogodziny (`WorkHoursNeeded`) i analizuje wolne dzienne moce fabryki (`DailyWorkHours` pomniejszone o obciążenie w `PlannedProduction`).
 4. W ramach dostępnych mocy system automatycznie tworzy lub powiększa dzienne partie w `PlannedProduction` (przypisując właściwe `CapacityID` i aktualizując `ProductionCost`) oraz dodaje zlecenia ze statusem `Zaplanowane` w `ProductionAllocation` (`OrderID IS NULL` dla zapasów magazynowych lub powiązane z `(OrderID, ProductID)` przy zastępowaniu awarii pod aktywne zamówienie).
 
 # 2. Baza danych
@@ -524,7 +524,7 @@ ALTER TABLE PlannedProduction ADD CONSTRAINT PlannedProduction_Products
 
 ### 12. ProductionAllocation
 
-Tabela pośrednicząca realizująca relację N:M między partiami produkcyjnymi (`PlannedProduction`) a pozycjami zamówień (`OrderDetails`), a także obsługująca produkcję na magazyn (`OrderID IS NULL`). Złożone klucze obce gwarantują zgodność `ProductID` z partią produkcyjną oraz pozycją zamówienia.
+Tabela przypisująca zaplanowane i wyprodukowane partie z harmonogramu produkcji do konkretnych pozycji zamówień albo na magazyn oraz przechowująca bieżący status realizacji każdego przydziału.
 
 - **Kod DDL:**
 
@@ -574,7 +574,7 @@ ALTER TABLE ProductionAllocation ADD CONSTRAINT ProductionAllocation_PlannedProd
 ## Generowanie danych
 
 Do wygenerowania danych wykorzystany został model językowy Gemini Carbon z promptem:
-Wygeneruj conajmniej 2000 historycznych rekordów dla firmy produkującej meble dla bazy danych o takiej budowie <załączono plik>
+Wygeneruj co najmniej 2000 historycznych rekordów dla firmy produkującej meble dla bazy danych o takiej budowie <załączono plik>
 
 # 3. Widoki, procedury/funkcje, triggery
 
@@ -582,111 +582,91 @@ Wygeneruj conajmniej 2000 historycznych rekordów dla firmy produkującej meble 
 
 ### 1. Aktualny koszt jednostkowy, czas wytworzenia i marża produktu
 
-Dla każdego produktu łączy skład z aktualną mocą i stawką pracy (EffectiveTo IS NULL). Oblicz aktualny koszt częśći, czas pracy (WorkHoursNeeded), koszt robocizny według bierzącej stawki i łąćzny koszt wytworzenia jednej sztuki produktu oraz bieżącą marżę wględem jego ceny UnitPrice.
+Dla każdego produktu wylicza aktualny koszt części, wymagany czas pracy, koszt robocizny według bieżącej stawki, łączny koszt wytworzenia jednej sztuki oraz aktualną marżę względem ceny katalogowej.
 
 ### 2. Bieżące stany magazynowe i produkcja zaplanowana
 
-Dynamicznie wylicza dla każdego produktu:
-
-- ilość wolnych gotowych produktów w magazynie
-- liczbe zaplanowanych sztuk do produkcji i w realizacji (z rozbiciem na produkcje na zamówienie i na magazyn)
-- odchylenie od TargetStockLevel
+Dynamicznie pokazuje dla każdego produktu liczbę wolnych gotowych sztuk w magazynie, liczbę sztuk zaplanowanych i w trakcie produkcji (z podziałem na zamówienia oraz magazyn) oraz odchylenie od docelowego stanu magazynowego.
 
 ### 3. Dzienne obłożenie mocy przerobowych fabryki
 
-Dla każdego dnia ProductionDate zestawia obowiązujący dzienny limit godzin z sumą zaplanowanych roboczogodzin, pokazując liczbę wolnych godzin roboczych w tym dniu oraz procent wykorzystania mocy hali.
+Zestawia dla każdego dnia obowiązujący limit roboczogodzin z sumą zaplanowanego obciążenia, pokazując liczbę wolnych godzin oraz procent wykorzystania mocy fabryki.
 
 ### 4. Plan wytworzenia produktów i monitoring awarii
 
-Prezentuje dzienny harmonogram produkcji (wzbogacony o kolumny roku, kwartału, miesiąca i tygodnia do łatwego filtrowania przedziałów czasu), przeznaczenie każdej części partii (konkretne zamówienie klienta lub magazyn) oraz Status przydziału w tym jednoznacznie eksponuje rekordy ze statusem Awaria wymagające interwencji planisty.
+Prezentuje harmonogram produkcji z podziałem na okresy czasu (rok, kwartał, miesiąc, tydzień), przeznaczenie poszczególnych partii (konkretne zamówienie lub magazyn) oraz ich status, ze szczególnym wyróżnieniem zleceń o statusie "Awaria" wymagających reakcji planisty.
 
 ### 5. Koszty produkcji jednostkowe i grup produktów
 
-Agreguje utrwalone koszty produkcji z PlannedProduction oraz wyniki z ProductionAllocation według kategorii produktów, konkretnych produktów i przedziałów czasu (rok, kwartał, miesiąc, tydzień). Zwraca łączny koszt produkcji, liczbę sprawnych sztuk (Wyprodukowane), liczbę sztuk utraconych przez Awaria oraz rzeczywisty średni koszt jednostkowy w okresie.
+Agreguje utrwalone koszty produkcji oraz jej wyniki według kategorii, konkretnych produktów i przedziałów czasu (rok, kwartał, miesiąc, tydzień). Zwraca łączny koszt produkcji, liczbę sztuk sprawnych, liczbę sztuk utraconych w wyniku awarii oraz rzeczywisty średni koszt jednostkowy.
 
-### 6. sprzedaż względem kosztów grup produktów
+### 6. Sprzedaż względem kosztów grup produktów
 
-Zestawia dla kadry zarządczej przychody netto ze sprzedaży poszczególnych kategorii mebli z nieanulowanych zamówień po uwzględnieniu Discount z kosztami produkcji tych samych grup produktów w ujęciu tygodniowym i miesięcznym, wyliczając marżę brutto grupy w danym okresie.
+Zestawia dla zarządu przychody netto ze sprzedaży poszczególnych kategorii mebli (z nieanulowanych zamówień po uwzględnieniu rabatów) z kosztami ich produkcji w ujęciu tygodniowym i miesięcznym, wyliczając marżę brutto.
 
 ### 7. Historia zamówień klientów, rabatów i rozliczeń
 
-Udostępnia pełną historię zakupów klientów z datami zamówień, terminem wymaganym i datą wysyłki, wartość zamówienia przed rabatem, przyznany rabat procentowy i kwotowy (Discount), wartość po rabacie, sumę zaksięgowanych wpłat z Payments, saldo do zapłaty oraz bieżący status zamówienia.
+Udostępnia pełną historię zamówień klientów wraz z kluczowymi datami, wartością przed i po rabacie, przyznanym rabatem, sumą zaksięgowanych wpłat, saldem do zapłaty oraz bieżącym statusem zamówienia.
 
 ## Procedury/funkcje
 
-### 1. Złożenie zamówienia z rezerwacją magazynu, weryfikacją RequiredDate i planowaniem produkcji
+### 1. Złożenie zamówienia z rezerwacją magazynu i planowaniem produkcji
 
-1. Dla każdej pozycji sprawdza dynamiczny wolny stan magazynowy i rezerwuje dostępne sztuki.
-
-2. Dla brakujących sztuk w pierwszej kolejności przejmuje (lub dzieli) istniejące wolne alokacje magazynowe zaplanowane przed RequiredDate.
-
-3. Pozostały niedobór rozkłada w pętli dzień po dniu w kalendarzu, wykorzystując wolne roboczogodziny z FactoryCapacity (DailyWorkHours) i dopisując dzienne partie do PlannedProduction oraz ProductionAllocation.
-
-4. Jeśli ostatni wymagany dzień produkcji wypada nie później niż RequiredDate, zatwierdza zamówienie ze statusem Do opłacenia; w przeciwnym razie wycofuje transakcję i informuje o najwcześniejszym możliwym terminie realizacji.
+Obsługuje przyjęcie nowego zamówienia: rezerwuje dostępne sztuki z wolnego magazynu, a dla brakujących produktów przejmuje zaplanowaną produkcję magazynową lub planuje nowe partie w ramach wolnych dziennych mocy przerobowych. Jeśli realizacja mieści się w oczekiwanym terminie dostawy, zatwierdza zamówienie; w przeciwnym razie odrzuca je i informuje o najwcześniejszym możliwym terminie realizacji.
 
 ### 2. Planowanie produkcji na magazyn
 
-Wylicza niedobór aktywnych produktów (Discontinued = 0) względem TargetStockLevel z uwzględnieniem już zaplanowanych wolnych partii na magazyn, a następnie rozkłada produkcję na kolejne dni o wolnych mocach przerobowych.
+Wylicza niedobór aktywnych produktów względem docelowego poziomu zapasów (z uwzględnieniem już zaplanowanej produkcji na magazyn) i rozkłada brakujące sztuki na najbliższe dni z wolnymi mocami przerobowymi.
 
 ### 3. Zgłoszenie awarii z automatycznym przeplanowaniem
 
-- Przy awarii całego przydziału ustawia Status = 'Awaria'.
-- Przy awarii częściowej zmniejsza liczbę sprawnych sztuk w istniejącym wierszu ProductionAllocation i tworzy drugi wiersz w tym samym ProductionID ze statusem Awaria (zachowując dokładną sumę sztuk oraz koszt partii w PlannedProduction).
-- Jeśli awaria dotyczyła zamówienia i @AutoReschedule = 1, próbuje automatycznie pokryć brak z wolnego magazynu lub zaplanować produkcję zastępczą na najbliższe wolne dni informując, czy nowy termin mieści się w RequiredDate.
+Rejestruje awarię całej partii lub jej części bez utraty informacji o pierwotnym koszcie i wielkości produkcji. Jeśli awaria dotyczyła zamówienia i włączono automatyczne przeplanowanie, próbuje pokryć brak z wolnego magazynu lub zaplanować produkcję zastępczą na najbliższe wolne dni, informując o dotrzymaniu terminu dostawy.
 
 ### 4. Uruchomienie i dzienne rozliczenie produkcji
 
-Pozwala planiście jednym wywołaniem otworzyć zmianę produkcyjną na dany dzień lub zamknąć ukończony dzień roboczy, zasilając dynamiczny magazyn i aktualizując statusy gotowych zamówień.
+Pozwala planiście jednym wywołaniem rozpocząć zaplanowaną produkcję na dany dzień lub zamknąć ukończony dzień roboczy, zasilając wolny magazyn oraz aktualizując statusy gotowych zamówień.
 
 ### 5. Rejestracja i księgowanie płatności
 
-Wylicza kwotę pozostałą do zapłaty po rabacie Discount, blokuje nadpłaty i wpłaty do zamówień anulowanych, a następnie księguje istniejącą płatność.
+Wylicza kwotę pozostałą do zapłaty po uwzględnieniu rabatu, blokuje nadpłaty oraz wpłaty do zamówień anulowanych, a następnie księguje płatność.
 
 ### 6. Wysyłka zamówienia
 
-Sprawdza gotowość zamówienia oraz rozliczenie płatności, wpisuje ShippedDate, opcjonalnie aktualizuje ShipperID i zmienia status OrderStatus na Wysłane/Zrealizowane.
+Weryfikuje gotowość zamówienia oraz rozliczenie płatności, zapisuje datę wysyłki, opcjonalnie aktualizuje przewoźnika i zmienia status zamówienia na "Wysłane" lub "Zrealizowane".
 
 ### 7. Przyznanie rabatu
 
-Pozwala sprzedawcy przyznać lub zmniejszyć rabat Discount dla zamówienia przed jego opłaceniem i wysyłką jednocześnie przeliczając oczekującą płatność w Payments, jeśli istnieje.
+Pozwala sprzedawcy przyznać lub skorygować rabat dla zamówienia przed jego opłaceniem i wysyłką, z jednoczesnym przeliczeniem kwoty oczekującej płatności.
 
 ## Triggery
 
-### 1. Sprawdzanie mocy przerobowych i kosztw
+### 1. Sprawdzanie mocy przerobowych i kosztów
 
-- Wprawdza, czy wskazane wskazane CapacityID obowiązuje w danym dniu i blokuje planowanie produkcji wycofanych produktów.
+- Weryfikuje poprawność przypisanych parametrów mocy fabryki dla danego dnia i blokuje planowanie produkcji produktów wycofanych ze sprzedaży.
+- Pilnuje, aby łączny czas zaplanowanej produkcji nie przekraczał dziennego limitu roboczogodzin fabryki.
+- Automatycznie wylicza i utrwala historyczny koszt partii na podstawie bieżących cen części oraz stawki robocizny, chroniąc dane historyczne przed późniejszymi zmianami cennika.
 
-- Pilnuje, aby suma roboczogodzin przeznaczonych na wytworzenie wszystkich produktów nie przekraczała FactoryCapacity.DailyWorkHours
+### 2. Kontrola wielkości alokacji produkcji
 
-- Wylicza i utrwala historyczny koszt partii ProductionCost na podstawie aktualnych cen części i stawki HourlyLaborRate, chroniąc historię przed późniejszymi zmianami cennika części.
-
-### 2. Kontrola wielkości w ProductionAllocation
-
-- Pilnuje, aby suma Quantity wszystkich alokacji przypisanych do danego ProductionID nie przekroczyła całkowitej wielkości produkcji PlannedProduction.Quantity.
-
-- Dla alokacji pod zamówienie blokuje przypisywanie do anulowanych zamówień oraz pilnuje, aby suma nieuszkodzonych/nieanulowanych przydziałów nie przekroczyła zamówionej ilości OrderDetails.Quantity.
+- Pilnuje, aby suma przydziałów nie przekroczyła całkowitej wielkości zaplanowanej partii ani zamówionej liczby sztuk.
+- Blokuje przypisywanie produkcji do zamówień anulowanych.
 
 ### 3. Kontrola statusów zamówień
 
-- przy przejściu zamówienia na status "W realizacji" weryfikuje, czy zamówienie jest opłacone, chyba że klient ma typ Firma. Dla nieopłaconego klienta indywidualnego blokuje rozpoczęcie produkcji.
-
-- Automatyczna synchronizacja Orders.OrderStatus:
-  - uruchomienie pierwszej alokacji (W realizacji) przełącza zamówienie na W produkcji,
-  - zakończenie alokacji (Wyprodukowane) sprawdza, czy wszystkie pozycje zamówienia są skompletowane — jeśli tak, ustawia status Gotowe do wysyłki,
-  - oznaczenie alokacji jako Awaria nie zalicza uszkodzonych sztuk do realizacji zamówienia (zamówienie pozostaje W produkcji do czasu zaplanowania nowej partii lub pokrycia z wolnego magazynu).
+- Blokuje rozpoczęcie produkcji dla nieopłaconych zamówień klientów indywidualnych (dla klientów typu "Firma" produkcja może ruszyć bez przedpłaty).
+- Automatycznie synchronizuje status zamówienia z postępem przypisanej produkcji (przejście w realizację, skompletowanie wszystkich pozycji do wysyłki oraz utrzymanie statusu w toku w przypadku awarii).
 
 ### 4. Automatyczne zaznaczanie opłaconych zamówień
 
-- Blokuje rejestrowanie płatności do zamówień Anulowane oraz pilnuje, aby PaymentDate nie była wcześniejsza niż Orders.OrderDate.
-- Po zaksięgowaniu płatności sumuje wszystkie wpłaty dla danego OrderID i gdy suma pokrywa kwotę zamówienia z OrderDetails po rabacie Discount, automatycznie zmienia OrderStatus z Nowe / Do opłacenia na Opłacone.
+- Blokuje rejestrowanie płatności do zamówień anulowanych oraz z datą wcześniejszą niż data złożenia zamówienia.
+- Po zaksięgowaniu wpłat pokrywających pełną wartość zamówienia (po rabacie) automatycznie zmienia status zamówienia na "Opłacone".
 
 ### 5. Ochrona danych historycznych
 
-- Blokuje dodawanie do zamówień produktów wycofanych oraz modyfikowanie pozycji w zamówieniach zamkniętych (Wysłane, Zrealizowane, Anulowane).
-- Umożliwia automatyczne utrwalanie bieżącej ceny katalogowej z Products.UnitPrice w OrderDetails.UnitPrice w chwili składania zamówienia.
+- Blokuje dodawanie do zamówień produktów wycofanych oraz modyfikowanie pozycji w zamówieniach zamkniętych ("Wysłane", "Zrealizowane", "Anulowane").
+- Automatycznie utrwala bieżącą cenę katalogową produktu w pozycji zamówienia w chwili jego złożenia.
 
-### 6. Obsługa Anulowań i wysyłek
+### 6. Obsługa anulowań i wysyłek
 
-- W przypadku anulowania automatycznie uwalnia alokacje w ProductionAllocation, sztuki już Wyprodukowane lub W realizacji przepina na magazyn (OrderID = NULL), a przyszłe alokacje Zaplanowane przełącza na Anulowane (lub na magazyn).
-
-- Walidacja wysyłki wymaga ustawienia ShippedDate, potwierdzenia rozliczenia płatności (lub typu Firma) oraz żadnych braków produkcyjnych (aktywnych Awaria, niedokończonych Zaplanowane / W realizacji)
+- Przy anulowaniu zamówienia automatycznie zwalnia przypisane alokacje — sztuki wyprodukowane lub w trakcie realizacji przekierowuje na magazyn, a przyszłe zaplanowane zlecenia anuluje lub przenosi na magazyn.
+- Przed oznaczeniem zamówienia jako wysłane weryfikuje podanie daty wysyłki, rozliczenie płatności (lub typ klienta "Firma") oraz brak niezrealizowanych lub uszkodzonych partii produkcyjnych.
